@@ -1,20 +1,16 @@
 import SwiftUI
 
 struct BookScanResultView: View {
+    @Environment(BookLibrary.self) private var library
     let book: Book
     var alreadyOwned: Bool = false
     @Binding var addStatus: ReadingStatus
+    @Binding var addSeries: String?
     let onAdd: (() -> Void)?
     let onDismiss: () -> Void
 
-    private var coverPlaceholder: some View {
-        RoundedRectangle(cornerRadius: 6)
-            .fill(Color.secondary.opacity(0.2))
-            .overlay {
-                Image(systemName: "book.closed")
-                    .foregroundStyle(.secondary)
-            }
-    }
+    @State private var showingNewSeriesAlert = false
+    @State private var newSeriesName = ""
 
     var body: some View {
         ScrollView {
@@ -34,9 +30,7 @@ struct BookScanResultView: View {
                                 switch phase {
                                 case .success(let image):
                                     image.resizable().scaledToFill()
-                                case .failure, .empty:
-                                    coverPlaceholder
-                                @unknown default:
+                                default:
                                     coverPlaceholder
                                 }
                             }
@@ -73,7 +67,7 @@ struct BookScanResultView: View {
                         .lineLimit(4)
                 }
 
-                // Status picker — only shown when adding a new book
+                // Status + series pickers — only shown when adding a new book
                 if !alreadyOwned, onAdd != nil {
                     Picker("Add as", selection: $addStatus) {
                         ForEach(ReadingStatus.allCases, id: \.self) { status in
@@ -81,7 +75,58 @@ struct BookScanResultView: View {
                         }
                     }
                     .pickerStyle(.menu)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 2)
+
+                    HStack {
+                        Text("Series:")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Menu {
+                            Button {
+                                addSeries = nil
+                            } label: {
+                                Label("None", systemImage: addSeries == nil ? "checkmark" : "")
+                            }
+                            if !library.allSeries.isEmpty {
+                                Divider()
+                                ForEach(library.allSeries, id: \.self) { name in
+                                    Button {
+                                        addSeries = name
+                                    } label: {
+                                        Label(name, systemImage: addSeries == name ? "checkmark" : "")
+                                    }
+                                }
+                            }
+                            Divider()
+                            Button {
+                                showingNewSeriesAlert = true
+                            } label: {
+                                Label("Add New Series…", systemImage: "plus")
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(addSeries ?? "None")
+                                    .font(.subheadline)
+                                    .foregroundStyle(addSeries == nil ? .secondary : .primary)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color(.systemGray5), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                        Spacer()
+                    }
+                    .alert("New Series", isPresented: $showingNewSeriesAlert) {
+                        TextField("Series name", text: $newSeriesName)
+                        Button("Add") {
+                            let name = newSeriesName.trimmingCharacters(in: .whitespaces)
+                            if !name.isEmpty { addSeries = name }
+                            newSeriesName = ""
+                        }
+                        Button("Cancel", role: .cancel) { newSeriesName = "" }
+                    }
                 }
 
                 HStack(spacing: 12) {
@@ -103,14 +148,33 @@ struct BookScanResultView: View {
             .padding(.top, 8)
         }
     }
+
+    // MARK: - Cover placeholder
+
+    private var coverPlaceholder: some View {
+        let skip: Set<String> = ["a", "an", "the"]
+        let words = book.title.split(separator: " ").filter { !skip.contains($0.lowercased()) }.prefix(2)
+        let initials = words.compactMap { $0.first.map(String.init) }.joined()
+        let palette: [Color] = [.blue, .indigo, .purple, .pink, .orange, .teal, .cyan, .brown, .mint, .red]
+        let color = palette[abs(book.title.hashValue) % palette.count]
+        return RoundedRectangle(cornerRadius: 6)
+            .fill(color.opacity(0.25))
+            .overlay {
+                Text(initials)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(color)
+            }
+    }
 }
 
 #Preview("New book") {
-    BookScanResultView(book: .preview, addStatus: .constant(.unread), onAdd: {}, onDismiss: {})
+    BookScanResultView(book: .preview, addStatus: .constant(.unread), addSeries: .constant(nil), onAdd: {}, onDismiss: {})
         .padding()
+        .environment(BookLibrary())
 }
 
 #Preview("Already owned") {
-    BookScanResultView(book: .preview, alreadyOwned: true, addStatus: .constant(.unread), onAdd: nil, onDismiss: {})
+    BookScanResultView(book: .preview, alreadyOwned: true, addStatus: .constant(.unread), addSeries: .constant(nil), onAdd: nil, onDismiss: {})
         .padding()
+        .environment(BookLibrary())
 }

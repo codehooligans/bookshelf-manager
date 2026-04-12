@@ -5,11 +5,21 @@ import Observation
 final class BookLibrary {
     private(set) var books: [Book] = []
     private(set) var isLoading = false
+    private(set) var userDefinedSeries: Set<String> = []
 
     private let repository: BookRepository
+    private static let userDefinedSeriesKey = "userDefinedSeries"
+
+    // iCloud sync
+    private var metadataQuery: NSMetadataQuery?
+    private var queryObserver: Any?
+    private var reloadTask: Task<Void, Never>?
+    private var isObserving = false
 
     init(repository: BookRepository = MarkdownBookRepository()) {
         self.repository = repository
+        let saved = (UserDefaults.standard.array(forKey: Self.userDefinedSeriesKey) as? [String]) ?? []
+        self.userDefinedSeries = Set(saved)
     }
 
     // MARK: - Public API
@@ -22,6 +32,10 @@ final class BookLibrary {
             books = try await repository.loadAll()
                 .sorted { $0.title.localizedCompare($1.title) == .orderedAscending }
             print("[Library] Loaded \(books.count) book(s)")
+            if !isObserving {
+                startICloudObserver()
+                isObserving = true
+            }
         } catch {
             print("[Library] Load error: \(error)")
         }
@@ -32,6 +46,8 @@ final class BookLibrary {
             print("[Library] Skipping duplicate: \(book.title)")
             return
         }
+        metadataQuery?.disableUpdates()
+        defer { metadataQuery?.enableUpdates() }
         do {
             try await repository.save(book)
             books.append(book)
@@ -43,6 +59,8 @@ final class BookLibrary {
     }
 
     func update(_ book: Book) async {
+        metadataQuery?.disableUpdates()
+        defer { metadataQuery?.enableUpdates() }
         do {
             try await repository.update(book)
             if let index = books.firstIndex(where: { $0.id == book.id }) {
@@ -54,6 +72,8 @@ final class BookLibrary {
     }
 
     func delete(_ book: Book) async {
+        metadataQuery?.disableUpdates()
+        defer { metadataQuery?.enableUpdates() }
         do {
             try await repository.delete(book)
             books.removeAll { $0.id == book.id }
@@ -67,10 +87,54 @@ final class BookLibrary {
         return books.contains { $0.isbn == isbn }
     }
 
+    // MARK: - iCloud sync observer
+
+    private func startICloudObserver() {
+        guard FileManager.default.url(forUbiquityContainerIdentifier: nil) != nil else {
+            print("[Library] iCloud unavailable — sync observer not started")
+            return
+        }
+
+        let query = NSMetadataQuery()
+        query.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
+        query.predicate = NSPredicate(format: "%K LIKE '*.md'", NSMetadataItemFSNameKey)
+        query.notificationBatchingInterval = 1.0
+
+        queryObserver = NotificationCenter.default.addObserver(
+            forName: .NSMetadataQueryDidUpdate,
+            object: query,
+            queue: .main
+        ) { [weak self] _ in
+            self?.scheduleReload()
+        }
+
+        query.start()
+        metadataQuery = query
+        print("[Library] iCloud sync observer started")
+    }
+
+    private func scheduleReload() {
+        reloadTask?.cancel()
+        reloadTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, let self else { return }
+            print("[Library] iCloud change detected — reloading")
+            await self.load()
+        }
+    }
+
     // MARK: - Series management
 
     var allSeries: [String] {
-        Array(Set(books.compactMap { $0.series })).sorted()
+        let fromBooks = Set(books.compactMap { $0.series })
+        return Array(fromBooks.union(userDefinedSeries)).sorted()
+    }
+
+    func addSeries(_ name: String) async {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, !allSeries.contains(trimmed) else { return }
+        userDefinedSeries.insert(trimmed)
+        UserDefaults.standard.set(Array(userDefinedSeries), forKey: Self.userDefinedSeriesKey)
     }
 
     func renameSeries(from oldName: String, to newName: String) async {
@@ -82,6 +146,11 @@ final class BookLibrary {
             updated.series = trimmed
             await update(updated)
         }
+        if userDefinedSeries.contains(oldName) {
+            userDefinedSeries.remove(oldName)
+            userDefinedSeries.insert(trimmed)
+            UserDefaults.standard.set(Array(userDefinedSeries), forKey: Self.userDefinedSeriesKey)
+        }
     }
 
     func removeSeries(_ name: String) async {
@@ -92,6 +161,8 @@ final class BookLibrary {
             updated.seriesVolume = nil
             await update(updated)
         }
+        userDefinedSeries.remove(name)
+        UserDefaults.standard.set(Array(userDefinedSeries), forKey: Self.userDefinedSeriesKey)
     }
 
     // MARK: - Filtered views

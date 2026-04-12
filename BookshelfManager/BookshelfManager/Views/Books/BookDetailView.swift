@@ -131,11 +131,27 @@ struct BookDetailView: View {
 
     private var coverPlaceholder: some View {
         RoundedRectangle(cornerRadius: 8)
-            .fill(Color.secondary.opacity(0.15))
+            .fill(placeholderColor.opacity(0.25))
             .overlay {
-                Image(systemName: "book.closed")
-                    .foregroundStyle(.secondary)
+                Text(titleInitials)
+                    .font(.system(size: 28, weight: .semibold))
+                    .foregroundStyle(placeholderColor)
             }
+    }
+
+    private var titleInitials: String {
+        let skip: Set<String> = ["a", "an", "the"]
+        let words = book.title
+            .split(separator: " ")
+            .filter { !skip.contains($0.lowercased()) }
+            .prefix(2)
+        return words.compactMap { $0.first.map(String.init) }.joined()
+    }
+
+    private var placeholderColor: Color {
+        let palette: [Color] = [.blue, .indigo, .purple, .pink, .orange, .teal, .cyan, .brown, .mint, .red]
+        let index = abs(book.title.hashValue) % palette.count
+        return palette[index]
     }
 
     // MARK: - Status picker

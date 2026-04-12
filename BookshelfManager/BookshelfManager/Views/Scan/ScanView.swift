@@ -8,6 +8,7 @@ struct ScanView: View {
     @State private var showingAddSheet = false
     @State private var notFoundISBN = ""
     @State private var addBookScope = SearchScope.all
+    @State private var addSeries: String? = nil
 
     var body: some View {
         NavigationStack {
@@ -93,9 +94,10 @@ struct ScanView: View {
                 }
 
             case .found(let book):
-                BookScanResultView(book: book, addStatus: $addStatus, onAdd: {
+                BookScanResultView(book: book, addStatus: $addStatus, addSeries: $addSeries, onAdd: {
                     var bookToAdd = book
                     bookToAdd.readingStatus = addStatus
+                    if let series = addSeries { bookToAdd.series = series }
                     scanner.addBookToCollection(bookToAdd)
                 }, onDismiss: {
                     scanner.resetScan()
@@ -119,7 +121,7 @@ struct ScanView: View {
                 }
 
             case .alreadyInCollection(let book):
-                BookScanResultView(book: book, alreadyOwned: true, addStatus: $addStatus, onAdd: nil, onDismiss: {
+                BookScanResultView(book: book, alreadyOwned: true, addStatus: $addStatus, addSeries: $addSeries, onAdd: nil, onDismiss: {
                     scanner.resetScan()
                 })
 

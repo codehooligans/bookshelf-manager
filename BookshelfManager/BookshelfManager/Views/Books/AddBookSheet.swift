@@ -11,6 +11,9 @@ struct AddBookSheet: View {
     @State private var isSearching = false
     @State private var searchAttempted = false
     @State private var addingID: UUID? = nil
+    @State private var addSeries: String? = nil
+    @State private var showingNewSeriesAlert = false
+    @State private var newSeriesName = ""
 
     var body: some View {
         NavigationStack {
@@ -26,6 +29,7 @@ struct AddBookSheet: View {
                     Button("Done") {
                         query = ""
                         scope = .all
+                        addSeries = nil
                         dismiss()
                     }
                 }
@@ -76,6 +80,57 @@ struct AddBookSheet: View {
                 }
                 .pickerStyle(.menu)
                 Spacer()
+            }
+
+            HStack {
+                Text("Series:")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Menu {
+                    Button {
+                        addSeries = nil
+                    } label: {
+                        Label("None", systemImage: addSeries == nil ? "checkmark" : "")
+                    }
+                    if !library.allSeries.isEmpty {
+                        Divider()
+                        ForEach(library.allSeries, id: \.self) { name in
+                            Button {
+                                addSeries = name
+                            } label: {
+                                Label(name, systemImage: addSeries == name ? "checkmark" : "")
+                            }
+                        }
+                    }
+                    Divider()
+                    Button {
+                        showingNewSeriesAlert = true
+                    } label: {
+                        Label("Add New Series…", systemImage: "plus")
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(addSeries ?? "None")
+                            .font(.subheadline)
+                            .foregroundStyle(addSeries == nil ? .secondary : .primary)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color(.systemGray5), in: RoundedRectangle(cornerRadius: 6))
+                }
+                Spacer()
+            }
+            .alert("New Series", isPresented: $showingNewSeriesAlert) {
+                TextField("Series name", text: $newSeriesName)
+                Button("Add") {
+                    let name = newSeriesName.trimmingCharacters(in: .whitespaces)
+                    if !name.isEmpty { addSeries = name }
+                    newSeriesName = ""
+                }
+                Button("Cancel", role: .cancel) { newSeriesName = "" }
             }
         }
         .padding()
@@ -128,11 +183,11 @@ struct AddBookSheet: View {
                     AsyncImage(url: url) { phase in
                         switch phase {
                         case .success(let img): img.resizable().scaledToFill()
-                        default: coverPlaceholder
+                        default: coverPlaceholder(for: result.title)
                         }
                     }
                 } else {
-                    coverPlaceholder
+                    coverPlaceholder(for: result.title)
                 }
             }
             .frame(width: 44, height: 66)
@@ -186,13 +241,18 @@ struct AddBookSheet: View {
         .padding(.vertical, 4)
     }
 
-    private var coverPlaceholder: some View {
-        RoundedRectangle(cornerRadius: 4)
-            .fill(Color.secondary.opacity(0.2))
+    private func coverPlaceholder(for title: String) -> some View {
+        let skip: Set<String> = ["a", "an", "the"]
+        let words = title.split(separator: " ").filter { !skip.contains($0.lowercased()) }.prefix(2)
+        let initials = words.compactMap { $0.first.map(String.init) }.joined()
+        let palette: [Color] = [.blue, .indigo, .purple, .pink, .orange, .teal, .cyan, .brown, .mint, .red]
+        let color = palette[abs(title.hashValue) % palette.count]
+        return RoundedRectangle(cornerRadius: 4)
+            .fill(color.opacity(0.25))
             .overlay {
-                Image(systemName: "book.closed")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text(initials)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(color)
             }
     }
 
@@ -232,6 +292,7 @@ struct AddBookSheet: View {
                 book = result.toBook(status: addStatus)
             }
             book.readingStatus = addStatus
+            if let series = addSeries { book.series = series }
             await library.add(book)
             addingID = nil   // clears spinner; library update triggers row re-render
         }

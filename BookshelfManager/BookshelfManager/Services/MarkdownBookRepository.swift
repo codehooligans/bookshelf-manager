@@ -27,9 +27,20 @@ final class MarkdownBookRepository: BookRepository {
                 at: dir, includingPropertiesForKeys: nil
             ).filter { $0.pathExtension == "md" }
 
-            return urls.compactMap { url in
-                guard let content = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-                return MarkdownBookRepository.parse(markdown: content)
+            return urls.compactMap { url -> Book? in
+                let coordinator = NSFileCoordinator()
+                var coordinatorError: NSError?
+                var book: Book?
+
+                coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinatorError) { coordinatedURL in
+                    guard let content = try? String(contentsOf: coordinatedURL, encoding: .utf8) else { return }
+                    book = MarkdownBookRepository.parse(markdown: content)
+                }
+
+                if let error = coordinatorError {
+                    print("[Repo] Coordination error reading \(url.lastPathComponent): \(error)")
+                }
+                return book
             }
         }.value
     }
@@ -38,14 +49,38 @@ final class MarkdownBookRepository: BookRepository {
         let url = fileURL(for: book)
         let markdown = Self.encode(book: book)
         try await Task.detached(priority: .userInitiated) {
-            try markdown.write(to: url, atomically: true, encoding: .utf8)
+            let coordinator = NSFileCoordinator()
+            var coordinatorError: NSError?
+            var writeError: Error?
+
+            coordinator.coordinate(writingItemAt: url, options: .forReplacing, error: &coordinatorError) { coordinatedURL in
+                do {
+                    try markdown.write(to: coordinatedURL, atomically: true, encoding: .utf8)
+                } catch {
+                    writeError = error
+                }
+            }
+
+            if let error = (coordinatorError as Error?) ?? writeError { throw error }
         }.value
     }
 
     func delete(_ book: Book) async throws {
         let url = fileURL(for: book)
         try await Task.detached(priority: .userInitiated) {
-            try FileManager.default.removeItem(at: url)
+            let coordinator = NSFileCoordinator()
+            var coordinatorError: NSError?
+            var deleteError: Error?
+
+            coordinator.coordinate(writingItemAt: url, options: .forDeleting, error: &coordinatorError) { coordinatedURL in
+                do {
+                    try FileManager.default.removeItem(at: coordinatedURL)
+                } catch {
+                    deleteError = error
+                }
+            }
+
+            if let error = (coordinatorError as Error?) ?? deleteError { throw error }
         }.value
     }
 
@@ -80,9 +115,9 @@ final class MarkdownBookRepository: BookRepository {
         if let isbn = book.isbn        { lines.append("isbn: \"\(isbn)\"") }
         if let series = book.series    { lines.append("series: \"\(escapeYAML(series))\"") }
         if let vol = book.seriesVolume { lines.append("seriesVolume: \(vol)") }
-        if let cover = book.coverImageURL    { lines.append("coverImageURL: \"\(cover)\"") }
-        if let date = book.publishDate        { lines.append("publishDate: \"\(escapeYAML(date))\"") }
-        if let src = book.sourceURL           { lines.append("sourceURL: \"\(src)\"") }
+        if let cover = book.coverImageURL { lines.append("coverImageURL: \"\(cover)\"") }
+        if let date = book.publishDate { lines.append("publishDate: \"\(escapeYAML(date))\"") }
+        if let src = book.sourceURL    { lines.append("sourceURL: \"\(src)\"") }
         lines.append("status: \(book.readingStatus.rawValue)")
         lines.append("dateAdded: \(formatter.string(from: book.dateAdded))")
         if let finished = book.dateFinished {

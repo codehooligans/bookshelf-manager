@@ -11,9 +11,17 @@ struct BooksView: View {
     @State private var addBookScope = SearchScope.all
     @FocusState private var searchFocused: Bool
 
+    // Bulk selection
+    @State private var isSelecting = false
+    @State private var selectedIDs = Set<UUID>()
+    @State private var showingBulkDeleteConfirm = false
+    @State private var showingBulkNewSeriesAlert = false
+    @State private var bulkNewSeriesName = ""
+
     enum SortOrder: String, CaseIterable {
-        case title     = "Title A–Z"
-        case dateAdded = "Date Added"
+        case title       = "Title A–Z"
+        case dateAdded   = "Date Added"
+        case seriesOrder = "Series Order"
     }
 
     enum SearchField: String, CaseIterable {
@@ -53,12 +61,36 @@ struct BooksView: View {
             result.sort { $0.title.localizedCompare($1.title) == .orderedAscending }
         case .dateAdded:
             result.sort { $0.dateAdded > $1.dateAdded }
+        case .seriesOrder:
+            result.sort { a, b in
+                switch (a.series, b.series) {
+                case (nil, nil):
+                    return a.title.localizedCompare(b.title) == .orderedAscending
+                case (nil, _):
+                    return false
+                case (_, nil):
+                    return true
+                case (let sa?, let sb?):
+                    if sa != sb { return sa.localizedCompare(sb) == .orderedAscending }
+                    switch (a.seriesVolume, b.seriesVolume) {
+                    case (nil, nil): return a.title.localizedCompare(b.title) == .orderedAscending
+                    case (nil, _):   return false
+                    case (_, nil):   return true
+                    case (let va?, let vb?): return va < vb
+                    }
+                }
+            }
         }
 
         return result
     }
 
     private var isFiltered: Bool { statusFilter != nil || sortOrder != .title }
+    private var allFilteredSelected: Bool {
+        !filteredBooks.isEmpty && filteredBooks.allSatisfy { selectedIDs.contains($0.id) }
+    }
+
+    // MARK: - Body
 
     var body: some View {
         NavigationStack {
@@ -90,11 +122,40 @@ struct BooksView: View {
                     } else {
                         List {
                             ForEach(filteredBooks) { book in
-                                NavigationLink(destination: BookDetailView(book: book)) {
-                                    BookRowView(book: book)
+                                if isSelecting {
+                                    Button { toggleSelection(book) } label: {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: selectedIDs.contains(book.id)
+                                                  ? "checkmark.circle.fill" : "circle")
+                                                .foregroundStyle(selectedIDs.contains(book.id) ? .blue : .secondary)
+                                                .font(.title3)
+                                                .frame(width: 26)
+                                            BookRowView(book: book)
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                } else {
+                                    NavigationLink(destination: BookDetailView(book: book)) {
+                                        BookRowView(
+                                            book: book,
+                                            onAuthorTap: {
+                                                searchText = book.primaryAuthor
+                                                searchField = .author
+                                                searchFocused = false
+                                            },
+                                            onSeriesTap: book.series.map { series in
+                                                {
+                                                    searchText = series
+                                                    searchField = .series
+                                                    searchFocused = false
+                                                }
+                                            }
+                                        )
+                                    }
                                 }
                             }
                             .onDelete { indexSet in
+                                guard !isSelecting else { return }
                                 for index in indexSet {
                                     let book = filteredBooks[index]
                                     Task { await library.delete(book) }
@@ -106,41 +167,84 @@ struct BooksView: View {
                     }
                 }
             }
-            .navigationTitle("Books")
+            .navigationTitle(isSelecting
+                ? (selectedIDs.isEmpty ? "Select Books" : "\(selectedIDs.count) Selected")
+                : "Books")
             .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) {
+                if isSelecting && !selectedIDs.isEmpty {
+                    bulkActionBar
+                }
+            }
             .sheet(isPresented: $showingAddSheet) {
                 AddBookSheet(query: $addBookQuery, scope: $addBookScope)
                     .environment(library)
             }
+            .confirmationDialog(
+                "Delete \(selectedIDs.count) book\(selectedIDs.count == 1 ? "" : "s")?",
+                isPresented: $showingBulkDeleteConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("Delete", role: .destructive) { bulkDelete() }
+                Button("Cancel", role: .cancel) {}
+            }
+            .alert("New Series", isPresented: $showingBulkNewSeriesAlert) {
+                TextField("Series name", text: $bulkNewSeriesName)
+                Button("Assign") {
+                    let name = bulkNewSeriesName.trimmingCharacters(in: .whitespaces)
+                    if !name.isEmpty { bulkSetSeries(name) }
+                    bulkNewSeriesName = ""
+                }
+                Button("Cancel", role: .cancel) { bulkNewSeriesName = "" }
+            }
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Menu {
-                        Picker("Sort By", selection: $sortOrder) {
-                            ForEach(SortOrder.allCases, id: \.self) { order in
-                                Text(order.rawValue).tag(order)
-                            }
-                        }
-                        Picker("Filter", selection: $statusFilter) {
-                            Text("All").tag(Optional<ReadingStatus>.none)
-                            ForEach(ReadingStatus.allCases, id: \.self) { status in
-                                Label(status.displayName, systemImage: status.icon)
-                                    .tag(Optional(status))
-                            }
-                        }
-                    } label: {
-                        Image(systemName: isFiltered
-                              ? "line.3.horizontal.decrease.circle.fill"
-                              : "line.3.horizontal.decrease.circle")
-                    }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button { showingAddSheet = true } label: {
-                        Image(systemName: "plus")
-                    }
-                }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button("Done") { searchFocused = false }
+                }
+
+                if isSelecting {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button(allFilteredSelected ? "None" : "All") {
+                            if allFilteredSelected {
+                                selectedIDs.removeAll()
+                            } else {
+                                selectedIDs.formUnion(filteredBooks.map { $0.id })
+                            }
+                        }
+                    }
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button("Cancel") { exitSelectionMode() }
+                    }
+                } else {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Menu {
+                            Picker("Sort By", selection: $sortOrder) {
+                                ForEach(SortOrder.allCases, id: \.self) { order in
+                                    Text(order.rawValue).tag(order)
+                                }
+                            }
+                            Picker("Filter", selection: $statusFilter) {
+                                Text("All").tag(Optional<ReadingStatus>.none)
+                                ForEach(ReadingStatus.allCases, id: \.self) { status in
+                                    Label(status.displayName, systemImage: status.icon)
+                                        .tag(Optional(status))
+                                }
+                            }
+                        } label: {
+                            Image(systemName: isFiltered
+                                  ? "line.3.horizontal.decrease.circle.fill"
+                                  : "line.3.horizontal.decrease.circle")
+                        }
+                    }
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button("Select") { isSelecting = true }
+                    }
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button { showingAddSheet = true } label: {
+                            Image(systemName: "plus")
+                        }
+                    }
                 }
             }
         }
@@ -177,6 +281,116 @@ struct BooksView: View {
             }
             .pickerStyle(.segmented)
         }
+    }
+
+    // MARK: - Bulk action bar
+
+    private var bulkActionBar: some View {
+        HStack(spacing: 12) {
+            // Set Status
+            Menu {
+                ForEach(ReadingStatus.allCases, id: \.self) { status in
+                    Button {
+                        bulkSetStatus(status)
+                    } label: {
+                        Label(status.displayName, systemImage: status.icon)
+                    }
+                }
+            } label: {
+                Label("Status", systemImage: "book.circle")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+
+            // Set Series
+            Menu {
+                Button {
+                    bulkSetSeries(nil)
+                } label: {
+                    Label("Clear Series", systemImage: "xmark.circle")
+                }
+                if !library.allSeries.isEmpty {
+                    Divider()
+                    ForEach(library.allSeries, id: \.self) { name in
+                        Button { bulkSetSeries(name) } label: { Text(name) }
+                    }
+                }
+                Divider()
+                Button {
+                    showingBulkNewSeriesAlert = true
+                } label: {
+                    Label("Add New Series…", systemImage: "plus")
+                }
+            } label: {
+                Label("Series", systemImage: "books.vertical")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+
+            // Delete
+            Button(role: .destructive) {
+                showingBulkDeleteConfirm = true
+            } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.bordered)
+            .tint(.red)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 12)
+        .background(.regularMaterial)
+    }
+
+    // MARK: - Selection helpers
+
+    private func toggleSelection(_ book: Book) {
+        if selectedIDs.contains(book.id) {
+            selectedIDs.remove(book.id)
+        } else {
+            selectedIDs.insert(book.id)
+        }
+    }
+
+    private func exitSelectionMode() {
+        isSelecting = false
+        selectedIDs.removeAll()
+    }
+
+    // MARK: - Bulk actions
+
+    private func bulkSetStatus(_ status: ReadingStatus) {
+        let toUpdate = library.books.filter { selectedIDs.contains($0.id) }
+        Task {
+            for book in toUpdate {
+                var updated = book
+                updated.readingStatus = status
+                await library.update(updated)
+            }
+        }
+        exitSelectionMode()
+    }
+
+    private func bulkSetSeries(_ series: String?) {
+        let toUpdate = library.books.filter { selectedIDs.contains($0.id) }
+        Task {
+            for book in toUpdate {
+                var updated = book
+                updated.series = series
+                if series == nil { updated.seriesVolume = nil }
+                await library.update(updated)
+            }
+        }
+        exitSelectionMode()
+    }
+
+    private func bulkDelete() {
+        let toDelete = library.books.filter { selectedIDs.contains($0.id) }
+        Task {
+            for book in toDelete {
+                await library.delete(book)
+            }
+        }
+        exitSelectionMode()
     }
 }
 

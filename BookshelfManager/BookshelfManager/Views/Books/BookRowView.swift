@@ -2,6 +2,8 @@ import SwiftUI
 
 struct BookRowView: View {
     let book: Book
+    var onAuthorTap: (() -> Void)? = nil
+    var onSeriesTap: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 12) {
@@ -27,13 +29,34 @@ struct BookRowView: View {
                 Text(book.title)
                     .font(.body)
                     .lineLimit(2)
-                Text(book.primaryAuthor)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if let series = book.series, let vol = book.seriesVolume {
-                    Text("\(series) #\(vol)")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+
+                if let tap = onAuthorTap {
+                    Button(action: tap) {
+                        Text(book.primaryAuthor)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text(book.primaryAuthor)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                if let series = book.series {
+                    let label = book.seriesVolume.map { "\(series) #\($0)" } ?? series
+                    if let tap = onSeriesTap {
+                        Button(action: tap) {
+                            Text(label)
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Text(label)
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
                 }
             }
 
@@ -46,12 +69,27 @@ struct BookRowView: View {
 
     private var coverPlaceholder: some View {
         RoundedRectangle(cornerRadius: 4)
-            .fill(Color.secondary.opacity(0.2))
+            .fill(placeholderColor.opacity(0.25))
             .overlay {
-                Image(systemName: "book.closed")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text(titleInitials)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(placeholderColor)
             }
+    }
+
+    private var titleInitials: String {
+        let skip: Set<String> = ["a", "an", "the"]
+        let words = book.title
+            .split(separator: " ")
+            .filter { !skip.contains($0.lowercased()) }
+            .prefix(2)
+        return words.compactMap { $0.first.map(String.init) }.joined()
+    }
+
+    private var placeholderColor: Color {
+        let palette: [Color] = [.blue, .indigo, .purple, .pink, .orange, .teal, .cyan, .brown, .mint, .red]
+        let index = abs(book.title.hashValue) % palette.count
+        return palette[index]
     }
 
     private var statusBadge: some View {

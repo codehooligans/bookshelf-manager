@@ -186,6 +186,16 @@ final class BookLibrary {
         }.sorted { ($0.series ?? "") < ($1.series ?? "") }
     }
 
+    /// Unread books that belong to no series.
+    var standaloneUnread: [Book] {
+        books.filter { $0.readingStatus == .unread && $0.series == nil }
+    }
+
+    /// To-purchase books that belong to no series.
+    var standaloneToBuy: [Book] {
+        books.filter { $0.readingStatus == .wantToBuy && $0.series == nil }
+    }
+
     /// Per series: the lowest-numbered book marked "To Purchase", regardless of reading progress.
     var seriesToPurchase: [Book] {
         let bySeries = Dictionary(grouping: books.filter { $0.series != nil }) { $0.series! }

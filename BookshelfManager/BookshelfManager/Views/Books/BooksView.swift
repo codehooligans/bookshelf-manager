@@ -2,14 +2,27 @@ import SwiftUI
 
 struct BooksView: View {
     @Environment(BookLibrary.self) private var library
+    @Environment(AppState.self) private var appState
     @State private var searchText = ""
     @State private var searchField = SearchField.all
     @State private var sortOrder = SortOrder.title
     @State private var statusFilter: ReadingStatus? = nil
+    @State private var seriesPresence = SeriesPresence.any
     @State private var showingAddSheet = false
     @State private var addBookQuery = ""
     @State private var addBookScope = SearchScope.all
     @FocusState private var searchFocused: Bool
+
+    enum SeriesPresence {
+        case any, hasSeries, noSeries
+        var label: String {
+            switch self {
+            case .any:       return "Any"
+            case .hasSeries: return "In a Series"
+            case .noSeries:  return "Standalone"
+            }
+        }
+    }
 
     // Bulk selection
     @State private var isSelecting = false
@@ -21,6 +34,7 @@ struct BooksView: View {
     enum SortOrder: String, CaseIterable {
         case title       = "Title A–Z"
         case dateAdded   = "Date Added"
+        case publishDate = "Publish Date"
         case seriesOrder = "Series Order"
     }
 
@@ -36,6 +50,12 @@ struct BooksView: View {
 
         if let filter = statusFilter {
             result = result.filter { $0.readingStatus == filter }
+        }
+
+        switch seriesPresence {
+        case .any: break
+        case .hasSeries: result = result.filter { $0.series != nil }
+        case .noSeries:  result = result.filter { $0.series == nil }
         }
 
         if !searchText.isEmpty {
@@ -61,6 +81,16 @@ struct BooksView: View {
             result.sort { $0.title.localizedCompare($1.title) == .orderedAscending }
         case .dateAdded:
             result.sort { $0.dateAdded > $1.dateAdded }
+        case .publishDate:
+            result.sort { a, b in
+                // Sort descending (newest first). Books with no publish date go last.
+                switch (a.publishDate, b.publishDate) {
+                case (nil, nil):       return a.title.localizedCompare(b.title) == .orderedAscending
+                case (nil, _):         return false
+                case (_, nil):         return true
+                case (let pa?, let pb?): return pa > pb
+                }
+            }
         case .seriesOrder:
             result.sort { a, b in
                 switch (a.series, b.series) {
@@ -85,7 +115,7 @@ struct BooksView: View {
         return result
     }
 
-    private var isFiltered: Bool { statusFilter != nil || sortOrder != .title }
+    private var isFiltered: Bool { statusFilter != nil || sortOrder != .title || seriesPresence != .any }
     private var allFilteredSelected: Bool {
         !filteredBooks.isEmpty && filteredBooks.allSatisfy { selectedIDs.contains($0.id) }
     }
@@ -176,6 +206,25 @@ struct BooksView: View {
                     bulkActionBar
                 }
             }
+            .onChange(of: appState.pendingBooksFilter) { _, link in
+                guard let link else { return }
+                applyDeepLink(link)
+                appState.pendingBooksFilter = nil
+            }
+            .onChange(of: appState.pendingSearch) { _, search in
+                guard let search else { return }
+                exitSelectionMode()
+                searchText = search.text
+                searchField = search.isAuthor ? .author : .series
+                statusFilter = search.statusFilter
+                sortOrder = search.useSeriesOrder ? .seriesOrder : .title
+                switch search.seriesHint {
+                case .any:       seriesPresence = .any
+                case .hasSeries: seriesPresence = .hasSeries
+                case .noSeries:  seriesPresence = .noSeries
+                }
+                appState.pendingSearch = nil
+            }
             .sheet(isPresented: $showingAddSheet) {
                 AddBookSheet(query: $addBookQuery, scope: $addBookScope)
                     .environment(library)
@@ -219,18 +268,41 @@ struct BooksView: View {
                 } else {
                     ToolbarItem(placement: .navigationBarLeading) {
                         Menu {
-                            Picker("Sort By", selection: $sortOrder) {
-                                ForEach(SortOrder.allCases, id: \.self) { order in
-                                    Text(order.rawValue).tag(order)
+                            Menu("Sort: \(sortOrder.rawValue)") {
+                                Picker("Sort By", selection: $sortOrder) {
+                                    ForEach(SortOrder.allCases, id: \.self) { order in
+                                        Text(order.rawValue).tag(order)
+                                    }
                                 }
+                                .pickerStyle(.inline)
                             }
-                            Picker("Filter", selection: $statusFilter) {
-                                Text("All").tag(Optional<ReadingStatus>.none)
-                                ForEach(ReadingStatus.allCases, id: \.self) { status in
-                                    Label(status.displayName, systemImage: status.icon)
-                                        .tag(Optional(status))
+                            Menu("Status: \(statusFilter?.displayName ?? "All")") {
+                                Picker("Status", selection: $statusFilter) {
+                                    Text("All").tag(Optional<ReadingStatus>.none)
+                                    ForEach(ReadingStatus.allCases, id: \.self) { status in
+                                        Label(status.displayName, systemImage: status.icon)
+                                            .tag(Optional(status))
+                                    }
                                 }
+                                .pickerStyle(.inline)
                             }
+                            Menu("Series: \(seriesPresence.label)") {
+                                Picker("Series", selection: $seriesPresence) {
+                                    Text("Any").tag(SeriesPresence.any)
+                                    Text("In a Series").tag(SeriesPresence.hasSeries)
+                                    Text("Standalone").tag(SeriesPresence.noSeries)
+                                }
+                                .pickerStyle(.inline)
+                            }
+                            Divider()
+                            Button(role: .destructive) {
+                                sortOrder = .title
+                                statusFilter = nil
+                                seriesPresence = .any
+                            } label: {
+                                Label("Reset Filters", systemImage: "arrow.counterclockwise")
+                            }
+                            .disabled(!isFiltered)
                         } label: {
                             Image(systemName: isFiltered
                                   ? "line.3.horizontal.decrease.circle.fill"
@@ -343,6 +415,20 @@ struct BooksView: View {
 
     // MARK: - Selection helpers
 
+    private func applyDeepLink(_ link: AppState.BooksDeepLink) {
+        exitSelectionMode()
+        searchText = ""
+        sortOrder = .title
+        switch link {
+        case .status(let s):
+            statusFilter = s
+            seriesPresence = .any
+        case .statusAndSeries(let s, let hasSeries):
+            statusFilter = s
+            seriesPresence = hasSeries ? .hasSeries : .noSeries
+        }
+    }
+
     private func toggleSelection(_ book: Book) {
         if selectedIDs.contains(book.id) {
             selectedIDs.remove(book.id)
@@ -397,4 +483,5 @@ struct BooksView: View {
 #Preview {
     BooksView()
         .environment(BookLibrary())
+        .environment(AppState())
 }

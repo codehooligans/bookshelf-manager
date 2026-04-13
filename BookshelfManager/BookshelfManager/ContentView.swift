@@ -8,18 +8,21 @@
 import SwiftUI
 
 struct ContentView: View {
+    @Environment(AppState.self) private var appState
+
     var body: some View {
-        TabView {
-            Tab("Home", systemImage: "house") {
+        @Bindable var appState = appState
+        TabView(selection: $appState.selectedTab) {
+            Tab("Home", systemImage: "house", value: 0) {
                 HomeView()
             }
-            Tab("Books", systemImage: "books.vertical") {
+            Tab("Books", systemImage: "books.vertical", value: 1) {
                 BooksView()
             }
-            Tab("Scan", systemImage: "barcode.viewfinder") {
+            Tab("Scan", systemImage: "barcode.viewfinder", value: 2) {
                 ScanView()
             }
-            Tab("Settings", systemImage: "gearshape") {
+            Tab("Settings", systemImage: "gearshape", value: 3) {
                 SettingsView()
             }
         }
@@ -28,4 +31,5 @@ struct ContentView: View {
 
 #Preview {
     ContentView()
+        .environment(AppState())
 }

@@ -25,13 +25,24 @@ struct BookDetailView: View {
                 seriesFields
                     .padding(.bottom, 20)
 
-                if let isbn = book.isbn {
-                    sectionDivider("ISBN")
-                    Text(isbn)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .padding(.bottom, 20)
-                }
+                sectionDivider("ISBN")
+                TextField("ISBN", text: Binding(
+                    get: { book.isbn ?? "" },
+                    set: { book.isbn = $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0.trimmingCharacters(in: .whitespaces) }
+                ))
+                .keyboardType(.numberPad)
+                .textFieldStyle(.roundedBorder)
+                .font(.subheadline)
+                .padding(.bottom, 20)
+
+                sectionDivider("Publish Date")
+                TextField("e.g. 2001 or 2001-06-15", text: Binding(
+                    get: { book.publishDate ?? "" },
+                    set: { book.publishDate = $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0.trimmingCharacters(in: .whitespaces) }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .font(.subheadline)
+                .padding(.bottom, 20)
 
                 sectionDivider("Description")
                 TextEditor(text: Binding(
@@ -105,6 +116,7 @@ struct BookDetailView: View {
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                 }
+
             }
         }
     }

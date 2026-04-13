@@ -103,7 +103,7 @@ final class MarkdownBookRepository: BookRepository {
 
     nonisolated static func encode(book: Book) -> String {
         let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withFullDate]
+        formatter.formatOptions = [.withInternetDateTime]
 
         var lines: [String] = ["---"]
         lines.append("id: \(book.id.uuidString)")
@@ -171,8 +171,14 @@ final class MarkdownBookRepository: BookRepository {
         guard let rawTitle = fields["title"] else { return nil }
         let title = trimYAMLQuotes(rawTitle)
 
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withFullDate]
+        // Try full timestamp first (new format), fall back to date-only (legacy format).
+        let fullFormatter = ISO8601DateFormatter()
+        fullFormatter.formatOptions = [.withInternetDateTime]
+        let dateOnlyFormatter = ISO8601DateFormatter()
+        dateOnlyFormatter.formatOptions = [.withFullDate]
+        func parseDate(_ string: String) -> Date? {
+            fullFormatter.date(from: string) ?? dateOnlyFormatter.date(from: string)
+        }
 
         let bodyStart = closingIndex + 2
         let description: String? = bodyStart < lines.count
@@ -191,8 +197,8 @@ final class MarkdownBookRepository: BookRepository {
             publishDate: fields["publishDate"].map(trimYAMLQuotes),
             sourceURL: fields["sourceURL"].map(trimYAMLQuotes),
             readingStatus: ReadingStatus(rawValue: fields["status"] ?? "") ?? .unread,
-            dateAdded: fields["dateAdded"].flatMap { formatter.date(from: $0) } ?? Date(),
-            dateFinished: fields["dateFinished"].flatMap { formatter.date(from: $0) },
+            dateAdded: fields["dateAdded"].flatMap { parseDate($0) } ?? Date(),
+            dateFinished: fields["dateFinished"].flatMap { parseDate($0) },
             tags: tags
         )
     }

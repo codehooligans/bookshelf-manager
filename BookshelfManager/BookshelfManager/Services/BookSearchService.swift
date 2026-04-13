@@ -28,11 +28,14 @@ enum SearchScope: String, CaseIterable {
 }
 
 enum BookSearchService {
-    static func search(query: String, scope: SearchScope = .all) async throws -> [BookSearchResult] {
+    static let pageSize = 15
+
+    static func search(query: String, scope: SearchScope = .all, offset: Int = 0) async throws -> (results: [BookSearchResult], hasMore: Bool) {
         var components = URLComponents(string: "https://openlibrary.org/search.json")!
         var items: [URLQueryItem] = [
-            URLQueryItem(name: "limit",  value: "15"),
-            URLQueryItem(name: "fields", value: "title,author_name,isbn,cover_i,first_publish_year")
+            URLQueryItem(name: "limit",  value: "\(pageSize)"),
+            URLQueryItem(name: "offset", value: "\(offset)"),
+            URLQueryItem(name: "fields", value: "title,author_name,isbn,cover_i,first_publish_year,numFound")
         ]
         switch scope {
         case .all:    items.append(URLQueryItem(name: "q",      value: query))
@@ -48,9 +51,8 @@ enum BookSearchService {
 
         let decoded = try JSONDecoder().decode(OLSearchResponse.self, from: data)
 
-        return decoded.docs.compactMap { doc in
+        let results = decoded.docs.compactMap { doc -> BookSearchResult? in
             guard !doc.title.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-            // Prefer 13-digit ISBN
             let isbn = doc.isbn?.first { $0.count == 13 } ?? doc.isbn?.first
             let coverURL = doc.cover_i.map { "https://covers.openlibrary.org/b/id/\($0)-M.jpg" }
             return BookSearchResult(
@@ -61,6 +63,9 @@ enum BookSearchService {
                 publishYear: doc.first_publish_year.map(String.init)
             )
         }
+        let totalFetched = offset + results.count
+        let hasMore = decoded.numFound.map { totalFetched < $0 } ?? false
+        return (results, hasMore)
     }
 }
 
@@ -68,6 +73,7 @@ enum BookSearchService {
 
 private struct OLSearchResponse: Decodable {
     let docs: [OLDoc]
+    let numFound: Int?
 }
 
 private struct OLDoc: Decodable {

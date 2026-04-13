@@ -30,15 +30,17 @@ struct BookRowView: View {
                     .font(.body)
                     .lineLimit(2)
 
+                // Year · Author on one line
+                let yearPrefix = publishYear.map { "\($0) · " } ?? ""
                 if let tap = onAuthorTap {
                     Button(action: tap) {
-                        Text(book.primaryAuthor)
+                        Text(yearPrefix + book.primaryAuthor)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
                 } else {
-                    Text(book.primaryAuthor)
+                    Text(yearPrefix + book.primaryAuthor)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -65,6 +67,14 @@ struct BookRowView: View {
             statusBadge
         }
         .padding(.vertical, 2)
+    }
+
+    /// Extracts a 4-digit year from whatever format publishDate is stored in.
+    private var publishYear: String? {
+        guard let raw = book.publishDate else { return nil }
+        // Find first run of exactly 4 digits that looks like a year (1000–2999)
+        let pattern = /\b([12]\d{3})\b/
+        return raw.firstMatch(of: pattern).map { String($0.1) }
     }
 
     private var coverPlaceholder: some View {

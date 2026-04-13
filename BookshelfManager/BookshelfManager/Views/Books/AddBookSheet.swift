@@ -9,11 +9,21 @@ struct AddBookSheet: View {
     @Binding var scope: SearchScope
     @State private var results: [BookSearchResult] = []
     @State private var isSearching = false
+    @State private var isLoadingMore = false
+    @State private var hasMore = false
+    @State private var currentOffset = 0
     @State private var searchAttempted = false
     @State private var addingID: UUID? = nil
     @State private var addSeries: String? = nil
     @State private var showingNewSeriesAlert = false
     @State private var newSeriesName = ""
+
+    // Manual entry
+    @State private var showingManualEntry = false
+    @State private var manualTitle = ""
+    @State private var manualAuthor = ""
+    @State private var manualAddConfirmed = false
+    @FocusState private var manualTitleFocused: Bool
 
     var body: some View {
         NavigationStack {
@@ -30,7 +40,20 @@ struct AddBookSheet: View {
                         query = ""
                         scope = .all
                         addSeries = nil
+                        showingManualEntry = false
+                        manualTitle = ""
+                        manualAuthor = ""
                         dismiss()
+                    }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        manualTitle = ""
+                        manualAuthor = ""
+                        showingManualEntry = true
+                        manualTitleFocused = true
+                    } label: {
+                        Label("Add Manually", systemImage: "square.and.pencil")
                     }
                 }
             }
@@ -140,7 +163,9 @@ struct AddBookSheet: View {
 
     @ViewBuilder
     private var resultsArea: some View {
-        if isSearching {
+        if showingManualEntry {
+            manualEntryForm
+        } else if isSearching {
             Spacer()
             ProgressView("Searching…")
             Spacer()
@@ -163,8 +188,24 @@ struct AddBookSheet: View {
             }
             Spacer()
         } else {
-            List(results) { result in
-                resultRow(result)
+            List {
+                ForEach(results) { result in
+                    resultRow(result)
+                }
+                if hasMore {
+                    HStack {
+                        Spacer()
+                        if isLoadingMore {
+                            ProgressView()
+                        } else {
+                            Button("Load More") { loadMore() }
+                                .buttonStyle(.bordered)
+                        }
+                        Spacer()
+                    }
+                    .padding(.vertical, 8)
+                    .listRowSeparator(.hidden)
+                }
             }
             .listStyle(.plain)
         }
@@ -256,6 +297,52 @@ struct AddBookSheet: View {
             }
     }
 
+    // MARK: - Manual entry form
+
+    private var manualEntryForm: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section("Book Details") {
+                    TextField("Title", text: $manualTitle)
+                        .focused($manualTitleFocused)
+                    TextField("Author", text: $manualAuthor)
+                }
+                Section {
+                    Text("Series and other details can be edited after adding.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Button {
+                addManualBook()
+            } label: {
+                Group {
+                    if addingID != nil {
+                        ProgressView()
+                    } else if manualAddConfirmed {
+                        Label("Added ✓", systemImage: "checkmark.circle.fill")
+                    } else {
+                        Label("Add Book", systemImage: "plus.circle.fill")
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(manualAddConfirmed ? .green : .accentColor)
+            .disabled(manualTitle.trimmingCharacters(in: .whitespaces).isEmpty || addingID != nil || manualAddConfirmed)
+            .padding()
+
+            Button("Cancel") {
+                showingManualEntry = false
+                manualTitle = ""
+                manualAuthor = ""
+            }
+            .foregroundStyle(.secondary)
+            .padding(.bottom)
+        }
+    }
+
     // MARK: - Actions
 
     private func performSearch() {
@@ -264,13 +351,56 @@ struct AddBookSheet: View {
         isSearching = true
         searchAttempted = true
         results = []
+        currentOffset = 0
+        hasMore = false
         Task {
             do {
-                results = try await BookSearchService.search(query: q, scope: scope)
+                let response = try await BookSearchService.search(query: q, scope: scope, offset: 0)
+                results = response.results
+                hasMore = response.hasMore
+                currentOffset = response.results.count
             } catch {
                 results = []
             }
             isSearching = false
+        }
+    }
+
+    private func loadMore() {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty, !isLoadingMore else { return }
+        isLoadingMore = true
+        Task {
+            do {
+                let response = try await BookSearchService.search(query: q, scope: scope, offset: currentOffset)
+                results.append(contentsOf: response.results)
+                hasMore = response.hasMore
+                currentOffset += response.results.count
+            } catch {}
+            isLoadingMore = false
+        }
+    }
+
+    private func addManualBook() {
+        let title = manualTitle.trimmingCharacters(in: .whitespaces)
+        guard !title.isEmpty else { return }
+        let authors = manualAuthor.trimmingCharacters(in: .whitespaces)
+        var book = Book(
+            title: title,
+            authors: authors.isEmpty ? ["Unknown Author"] : [authors],
+            readingStatus: addStatus
+        )
+        if let series = addSeries { book.series = series }
+        addingID = book.id
+        Task {
+            await library.add(book)
+            addingID = nil
+            withAnimation { manualAddConfirmed = true }
+            try? await Task.sleep(for: .seconds(1.5))
+            withAnimation { manualAddConfirmed = false }
+            showingManualEntry = false
+            manualTitle = ""
+            manualAuthor = ""
         }
     }
 
@@ -280,10 +410,11 @@ struct AddBookSheet: View {
             var book: Book
             if let isbn = result.isbn {
                 if var looked = try? await BookLookupService.lookup(isbn: isbn) {
-                    // Always use the cover the user saw in search results for consistency
-                    if let searchCover = result.coverURL {
-                        looked.coverImageURL = searchCover
-                    }
+                    // Always prefer the title/authors/cover the user saw in search results.
+                    // The ISBN lookup may return a different edition (e.g. foreign language).
+                    looked.title = result.title
+                    if !result.authors.isEmpty { looked.authors = result.authors }
+                    if let searchCover = result.coverURL { looked.coverImageURL = searchCover }
                     book = looked
                 } else {
                     book = result.toBook(status: addStatus)

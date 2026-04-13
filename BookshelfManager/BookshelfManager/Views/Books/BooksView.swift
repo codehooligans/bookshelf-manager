@@ -9,8 +9,6 @@ struct BooksView: View {
     @State private var statusFilter: ReadingStatus? = nil
     @State private var seriesPresence = SeriesPresence.any
     @State private var showingAddSheet = false
-    @State private var addBookQuery = ""
-    @State private var addBookScope = SearchScope.all
     @FocusState private var searchFocused: Bool
 
     enum SeriesPresence {
@@ -226,7 +224,7 @@ struct BooksView: View {
                 appState.pendingSearch = nil
             }
             .sheet(isPresented: $showingAddSheet) {
-                AddBookSheet(query: $addBookQuery, scope: $addBookScope)
+                AddBookSheet()
                     .environment(library)
             }
             .confirmationDialog(
@@ -320,6 +318,7 @@ struct BooksView: View {
                 }
             }
         }
+        .toolbar(isSelecting ? .hidden : .visible, for: .tabBar)
     }
 
     // MARK: - Custom search bar
@@ -377,21 +376,21 @@ struct BooksView: View {
             // Set Series
             Menu {
                 Button {
-                    bulkSetSeries(nil)
-                } label: {
-                    Label("Clear Series", systemImage: "xmark.circle")
-                }
-                if !library.allSeries.isEmpty {
-                    Divider()
-                    ForEach(library.allSeries, id: \.self) { name in
-                        Button { bulkSetSeries(name) } label: { Text(name) }
-                    }
-                }
-                Divider()
-                Button {
                     showingBulkNewSeriesAlert = true
                 } label: {
-                    Label("Add New Series…", systemImage: "plus")
+                    Label("New Series", systemImage: "plus")
+                }
+                Divider()
+                if !library.allSeries.isEmpty {
+                    ForEach(library.allSeries.reversed(), id: \.self) { name in
+                        Button { bulkSetSeries(name) } label: { Text(name) }
+                    }
+                    Divider()
+                }
+                Button {
+                    bulkSetSeries(nil)
+                } label: {
+                    Text("None")
                 }
             } label: {
                 Label("Series", systemImage: "books.vertical")

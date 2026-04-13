@@ -101,7 +101,7 @@ struct BookScanResultView: View {
                             Button {
                                 showingNewSeriesAlert = true
                             } label: {
-                                Label("Add New Series…", systemImage: "plus")
+                                Label("New Series", systemImage: "plus")
                             }
                         } label: {
                             HStack(spacing: 4) {

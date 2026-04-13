@@ -21,27 +21,20 @@ struct BookSearchResult: Identifiable {
     }
 }
 
-enum SearchScope: String, CaseIterable {
-    case all    = "All"
-    case title  = "Title"
-    case author = "Author"
-}
-
 enum BookSearchService {
     static let pageSize = 15
 
-    static func search(query: String, scope: SearchScope = .all, offset: Int = 0) async throws -> (results: [BookSearchResult], hasMore: Bool) {
+    /// Searches Open Library by title, author, or both combined.
+    /// At least one of title/author must be non-empty.
+    static func search(title: String = "", author: String = "", offset: Int = 0) async throws -> (results: [BookSearchResult], hasMore: Bool) {
         var components = URLComponents(string: "https://openlibrary.org/search.json")!
         var items: [URLQueryItem] = [
             URLQueryItem(name: "limit",  value: "\(pageSize)"),
             URLQueryItem(name: "offset", value: "\(offset)"),
             URLQueryItem(name: "fields", value: "title,author_name,isbn,cover_i,first_publish_year,numFound")
         ]
-        switch scope {
-        case .all:    items.append(URLQueryItem(name: "q",      value: query))
-        case .title:  items.append(URLQueryItem(name: "title",  value: query))
-        case .author: items.append(URLQueryItem(name: "author", value: query))
-        }
+        if !title.isEmpty  { items.append(URLQueryItem(name: "title",  value: title)) }
+        if !author.isEmpty { items.append(URLQueryItem(name: "author", value: author)) }
         components.queryItems = items
 
         let (data, response) = try await URLSession.shared.data(from: components.url!)

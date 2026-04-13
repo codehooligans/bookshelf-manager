@@ -84,7 +84,7 @@ Description text here.
 - **`BookLibrary`** (`Models/BookLibrary.swift`) — `@Observable` in-memory store. Sorted alphabetically by title. Computed arrays: `currentlyReading`, `seriesNextUp`, `seriesToPurchase`, `standaloneUnread`, `standaloneToBuy`. Maintains `userDefinedSeries: Set<String>` (persisted to `UserDefaults` key `"userDefinedSeries"`).
 - **`MarkdownBookRepository`** (`Services/MarkdownBookRepository.swift`) — implements `BookRepository`. `encode()` and `parse()` are `nonisolated static`. String helpers are `nonisolated private static` methods on the class — NOT String extensions.
 - **`BookLookupService`** (`Services/BookLookupService.swift`) — Open Library (`jscmd=data`) first, Google Books fallback.
-- **`BookSearchService`** (`Services/BookSearchService.swift`) — Open Library `search.json`. Supports pagination via `offset` param. Returns `(results: [BookSearchResult], hasMore: Bool)`. Page size: 15. `SearchScope` enum: `.all`, `.title`, `.author`.
+- **`BookSearchService`** (`Services/BookSearchService.swift`) — Open Library `search.json`. Supports pagination via `offset` param. Returns `(results: [BookSearchResult], hasMore: Bool)`. Page size: 15. `SearchScope` enum has been removed — `search(title: String = "", author: String = "", offset: Int = 0)` accepts separate named parameters; both can be non-empty for combined searches.
 - **`BarcodeScannerViewModel`** (`Views/Scan/BarcodeScannerViewModel.swift`) — `@MainActor` class. `startSession()` checks `!s.inputs.isEmpty` to avoid double-configuring on tab switch.
 
 ### Series management in `BookLibrary`
@@ -113,14 +113,15 @@ Series info is NOT reliably available from either API — entered manually in `B
 
 ### `BooksView`
 - Custom inline search bar (VStack: text field + segmented picker) — `.searchable()` + `.searchScopes()` do NOT render on iOS 26; do not use them
-- `SearchField` enum: `.all`, `.title`, `.author`, `.series`
+- `SearchField` enum: `.all`, `.title`, `.author`, `.series` (no ISBN — ISBN search is handled in `AddBookSheet`)
 - `SortOrder` enum: `.title`, `.dateAdded`, `.publishDate` (newest first, nil last), `.seriesOrder`
 - `SeriesPresence` enum: `.any`, `.hasSeries`, `.noSeries` — has a `label` computed property
 - Filter menu: three labeled submenus ("Sort: X", "Status: X", "Series: X") each opening sideways with inline `Picker`. "Reset Filters" button at bottom, disabled when already at defaults.
 - `isFiltered` — true when any of status, sort, or series presence is non-default
 - Deep-link consumption via `.onChange(of: appState.pendingBooksFilter)` and `.onChange(of: appState.pendingSearch)`. `applyDeepLink(_:)` resets search state before applying filters.
 - `@FocusState` for keyboard; `.scrollDismissesKeyboard(.immediately)` on List. Do NOT add `.onTapGesture` to List.
-- **Bulk edit**: "All/None" top-left, "Cancel" top-right (Apple Mail pattern). Bottom `safeAreaInset` bar: Set Status, Set Series, Delete. Swipe-to-delete guarded with `guard !isSelecting`.
+- **Bulk edit**: "All/None" top-left, "Cancel" top-right (Apple Mail pattern). Bottom `safeAreaInset` bar: Set Status, Set Series, Delete. Swipe-to-delete guarded with `guard !isSelecting`. Tab bar hidden during bulk edit via `.toolbar(isSelecting ? .hidden : .visible, for: .tabBar)`.
+- **Bulk series menu**: Opens upward (bottom bar), so iOS reverses visual order. Code order is: New Series → existing series (reversed) → None — this renders visually as None at top, series alphabetical, New Series at bottom.
 
 ### `BookDetailView`
 - Editable fields: reading status (menu Picker with color label), series name, series volume, ISBN (`TextField` — empty for manually-added books), publish date (`TextField` — freeform string), description (`TextEditor`)
@@ -129,11 +130,15 @@ Series info is NOT reliably available from either API — entered manually in `B
 - Save button: "Save" → "Saved ✓" (green, 1.5s). `onDisappear` also saves.
 
 ### `AddBookSheet`
-- `@Binding var query: String`, `@Binding var scope: SearchScope` — state owned by `BooksView`
-- **Pagination**: `currentOffset`, `hasMore` state. "Load More" button appears at bottom of results list when `hasMore == true`. Each page fetches 15 results.
-- **"Add Manually" button**: always visible as `square.and.pencil` icon in top-right toolbar. Shows inline form (Title + Author fields) regardless of search state. After adding: spinner → "Added ✓" green for 1.5s → form clears.
-- Title/authors/cover from search result always override ISBN lookup result.
+- Fully self-contained — no bindings from parent. `var initialISBN: String = ""` pre-populates the ISBN field when launched from Scan tab's "not found" state.
+- **Search form**: Three fields — ISBN, Title, Author. `extractISBN(from:)` strips hyphens/spaces and validates 10 or 13 digits. `performSearch()`: valid ISBN → `BookLookupService.lookup`; otherwise → `BookSearchService.search(title:author:)`.
+- **Results**: pushed via `navigationDestination(isPresented: $showingResults)` inside the sheet's own `NavigationStack`. Status + Series selectors live in a `safeAreaInset(edge: .bottom)` bar on the results view (avoids `_UIReparentingView` warnings that occur with `Menu` inside `navigationDestination`).
+- **"Add Manually" button**: `square.and.pencil` icon in top-right toolbar (hidden when manual form is showing). Pre-populates Title/Author from search fields if non-empty.
+- **Manual form**: `ScrollView + VStack` (NOT `Form` — `Menu` inside UITableView-backed `Form` triggers `_UIReparentingView` warnings). Fields: Title, Author, Publish Date (freeform), Status (menu), Series (menu). "Done" toolbar button hidden while manual form is visible.
+- **Pagination**: `currentOffset`, `hasMore` state. "Load More" button at bottom of results when `hasMore == true`. Page size 15.
+- Title/authors/cover from search result always override ISBN lookup values (ISBN lookup may return foreign edition).
 - "Add as" status picker shares `@AppStorage("scanDefaultStatus")` with Scan tab.
+- `.alert("New Series", ...)` is on the top-level `Group` in `body` so it fires in all contexts (search results and manual form).
 - Series menu persists within session, resets on Done.
 
 ### `BookRowView`
@@ -147,11 +152,14 @@ Series info is NOT reliably available from either API — entered manually in `B
 - Status and series pickers shown only when `!alreadyOwned && onAdd != nil`
 - Series selection persists between scans; resets only when user leaves the tab
 
+### Series menu conventions (all views)
+All series menus follow the same visual order: **None** at top → existing series alphabetical → **New Series** at bottom. Label text is `Label("New Series", systemImage: "plus")` — no "+" in the text string (icon provides the visual). Exception: `BooksView` bulk edit menu code order is **reversed** because the menu opens upward from the bottom bar (iOS reverses visual order for upward-opening menus).
+
 ### `HomeView`
 - Five `List` sections, each capped at 5 items
 - "Show All N Books" button at bottom of section when `books.count > 5` — sets `appState.pendingBooksFilter` + `appState.selectedTab = 1`
 - Author/series taps on rows set `appState.pendingSearch` (with `statusFilter`, `useSeriesOrder`, `seriesHint` derived from the book and section) + `appState.selectedTab = 1`
-- `seriesNextUp`: ≥1 finished book required; finds lowest `.unread` above max finished volume; `.wantToBuy` excluded
+- `seriesNextUp`: ≥1 finished **or reading** book required; finds lowest `.unread` above the highest finished-or-reading volume; `.wantToBuy` excluded
 - `seriesToPurchase`: lowest `.wantToBuy` per series; no reading prerequisite
 - **Data integrity**: Series grouping is exact-string. Typos create separate groups. Use Settings → Series rename to consolidate.
 

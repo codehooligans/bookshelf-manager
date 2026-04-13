@@ -171,17 +171,17 @@ final class BookLibrary {
         books.filter { $0.readingStatus == .reading }
     }
 
-    /// Per series: the lowest-numbered unread book after the highest-finished volume.
+    /// Per series: the lowest-numbered unread book after the highest finished-or-reading volume.
     var seriesNextUp: [Book] {
         let bySeries = Dictionary(grouping: books.filter { $0.series != nil }) { $0.series! }
         return bySeries.compactMap { _, seriesBooks -> Book? in
-            let finishedVolumes = seriesBooks
-                .filter { $0.readingStatus == .finished }
+            let progressVolumes = seriesBooks
+                .filter { $0.readingStatus == .finished || $0.readingStatus == .reading }
                 .compactMap { $0.seriesVolume }
-            guard !finishedVolumes.isEmpty else { return nil }
-            let maxFinished = finishedVolumes.max()!
+            guard !progressVolumes.isEmpty else { return nil }
+            let maxProgress = progressVolumes.max()!
             return seriesBooks
-                .filter { $0.readingStatus == .unread && ($0.seriesVolume ?? Int.max) > maxFinished }
+                .filter { $0.readingStatus == .unread && ($0.seriesVolume ?? Int.max) > maxProgress }
                 .min { ($0.seriesVolume ?? Int.max) < ($1.seriesVolume ?? Int.max) }
         }.sorted { ($0.series ?? "") < ($1.series ?? "") }
     }

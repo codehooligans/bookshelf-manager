@@ -7,7 +7,6 @@ struct ScanView: View {
     @AppStorage("scanDefaultStatus") private var addStatus: ReadingStatus = .unread
     @State private var showingAddSheet = false
     @State private var notFoundISBN = ""
-    @State private var addBookScope = SearchScope.all
     @State private var addSeries: String? = nil
 
     var body: some View {
@@ -40,7 +39,7 @@ struct ScanView: View {
             }
             .onDisappear { scanner.stopSession() }
             .sheet(isPresented: $showingAddSheet) {
-                AddBookSheet(query: $notFoundISBN, scope: $addBookScope)
+                AddBookSheet(initialISBN: notFoundISBN)
                     .environment(library)
             }
         }
